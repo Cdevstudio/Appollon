@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Métronome</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+<header>
+  <h1>Métronome</h1>
+  <nav class="tabs" role="tablist" aria-label="Catégories">
+    <button class="tab" role="tab" data-tab="tempo">Tempo</button>
+    <button class="tab" role="tab" data-tab="son">Son</button>
+    <button class="tab" role="tab" data-tab="seq">Enchaînement</button>
+  </nav>
+</header>
+<main>
+<section class="stage">
+  <button id="orb" class="orb" aria-pressed="false" aria-label="Démarrer ou arrêter le métronome">
+    <span id="bpmBig">100</span><span id="tempoName">Andante</span>
+  </button>
+  <div id="beats" class="beats" role="group" aria-label="Rythme : touchez un temps pour changer son accent"></div>
+  <p id="status" class="status" aria-live="polite">Prêt</p>
+</section>
+
+<div class="panels">
+  <section class="p" data-tab="tempo" role="tabpanel">
+    <div class="row">
+      <button class="btn" data-act="bpm" data-d="-5">−5</button>
+      <button class="btn" data-act="bpm" data-d="-1">−1</button>
+      <input id="bpm" type="range" min="20" max="300" value="100" aria-label="Tempo en battements par minute">
+      <button class="btn" data-act="bpm" data-d="1">+1</button>
+      <button class="btn" data-act="bpm" data-d="5">+5</button>
+    </div>
+    <div class="row">
+      <button id="play" class="btn go" aria-pressed="false">Démarrer</button>
+      <button id="tap" class="btn">Tap tempo</button>
+    </div>
+    <div class="row sp"><span>Pulsations par mesure</span>
+      <span class="step"><button class="btn" data-act="beats" data-d="-1" aria-label="Moins de pulsations">−</button><output id="nBeats">4</output><button class="btn" data-act="beats" data-d="1" aria-label="Plus de pulsations">+</button></span></div>
+    <div class="row" role="group" aria-label="Subdivision">
+      <button class="chip" data-sub="1">Noires</button><button class="chip" data-sub="2">Croches</button><button class="chip" data-sub="3">Triolets</button><button class="chip" data-sub="4">Doubles</button>
+    </div>
+  </section>
+
+  <section class="p" data-tab="son" role="tabpanel" hidden>
+    <div class="grid" role="group" aria-label="Choix du son">
+      <button class="chip wide" data-snd="voice">Voix : 1, 2, 3, 4…</button>
+      <button class="chip" data-snd="wood">Bois</button><button class="chip" data-snd="beep">Bip</button><button class="chip" data-snd="click">Clic</button>
+      <button class="chip" data-snd="cow">Cloche</button><button class="chip" data-snd="hat">Charley</button><button class="chip" data-snd="kick">Grosse caisse</button>
+      <button class="chip" data-snd="snare">Caisse claire</button><button class="chip" data-snd="clap">Clap</button><button class="chip" data-snd="tom">Tom</button>
+      <button class="chip" data-snd="mar">Marimba</button><button class="chip" data-snd="clav">Claves</button><button class="chip" data-snd="drop">Goutte</button>
+      <button class="chip" data-snd="syn">Synthé</button><button class="chip" data-snd="tri">Triangle</button>
+    </div>
+    <div class="row"><span>Volume</span><input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume"></div>
+    <label class="chk" id="vibRow" hidden><input type="checkbox" id="vib">Vibration sur chaque temps</label>
+  </section>
+
+  <section class="p" data-tab="seq" role="tabpanel" hidden>
+    <ul id="seqList"></ul>
+    <div class="row sp"><span>Mesures de l’étape</span>
+      <span class="step"><button class="btn" data-act="sm" data-d="-1" aria-label="Moins de mesures">−</button><output id="nSM">4</output><button class="btn" data-act="sm" data-d="1" aria-label="Plus de mesures">+</button></span></div>
+    <div class="row"><button id="addStep" class="btn">Ajouter l’étape actuelle</button><button id="clrSeq" class="btn">Vider</button></div>
+    <label class="chk"><input type="checkbox" id="useSeq">Jouer l’enchaînement</label>
+    <label class="chk"><input type="checkbox" id="loop">Répéter l’enchaînement</label>
+  </section>
+</div>
+</main>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
