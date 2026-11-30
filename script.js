@@ -1,196 +1,862 @@
-const $=s=>document.querySelector(s);
-const S={bpm:100,beats:4,sub:1,sound:'wood',vol:80,pat:[3,1,1,1],seq:[],useSeq:false,loop:false,vib:false};
-let SM=4,ctx,noise,playing=false,done=false,nextT=0,bi=0,si=0,mi=0,seqI=0,seqM=0,timer,endT,q=[],wl,frV;
-try{Object.assign(S,JSON.parse(localStorage.getItem('metro-v1')||'{}'))}catch(e){}
-const save=()=>{try{localStorage.setItem('metro-v1',JSON.stringify(S))}catch(e){}};
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const tName=b=>b<60?'Largo':b<66?'Larghetto':b<76?'Adagio':b<108?'Andante':b<120?'Moderato':b<156?'Allegro':b<176?'Vivace':b<200?'Presto':'Prestissimo';
+const STORAGE_KEY = 'metronome-settings';
 
-function setTab(t){
-  document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));
-  document.querySelectorAll('.p').forEach(p=>p.hidden=p.dataset.tab!==t);
-  $('.panels').scrollTop=0;
-}
-document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+const settings = {
+    bpm: 100,
+    beatsPerMeasure: 4,
+    subdivision: 1,
+    sound: 'wood',
+    volume: 80,
+    accents: [3, 1, 1, 1],
+    steps: [],
+    playSteps: false,
+    repeatSteps: false,
+    vibrate: false
+};
 
-function detect(){
-  const ua=navigator.userAgent,touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>1,short=Math.min(screen.width,screen.height);
-  let d='desktop';
-  if(/iPad|Tablet/i.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1)||(/Android/i.test(ua)&&!/Mobile/i.test(ua)))d='tablet';
-  else if(/iPhone|iPod|Android.*Mobile|Mobi/i.test(ua))d='phone';
-  else if(touch&&short<600)d='phone';
-  else if(touch&&short>=600&&/Android|Linux arm/i.test(ua))d='tablet';
-  document.body.dataset.device=d;
-  $('#vibRow').hidden=!(d!=='desktop'&&navigator.vibrate);
-}
+let measuresPerStep = 4;
+let audioContext = null;
+let noiseBuffer = null;
+let isPlaying = false;
+let isFinished = false;
+let nextNoteTime = 0;
+let currentBeat = 0;
+let currentSubBeat = 0;
+let currentMeasure = 0;
+let currentStep = 0;
+let currentStepMeasure = 0;
+let schedulerTimer = null;
+let endTimer = null;
+let eventQueue = [];
+let wakeLock = null;
+let tapTimes = [];
+let speechLatency = 0.2;
+let voiceQueue = [];
 
-function fixPat(){S.pat=Array.from({length:S.beats},(_,i)=>S.pat[i]??(i?1:3));if(bi>=S.beats)bi=0}
-function renderBeats(){
-  const c=$('#beats');c.innerHTML='';
-  S.pat.forEach((l,i)=>{
-    const b=document.createElement('button');b.className='b';b.dataset.i=i;
-    b.setAttribute('aria-label','Temps '+(i+1)+' : '+['muet','faible','moyen','fort'][l]);
-    b.innerHTML='<i style="height:'+[8,34,66,100][l]+'%"></i>';
-    b.onclick=()=>{S.pat[i]=S.pat[i]===0?3:S.pat[i]-1;renderBeats();save()};
-    c.append(b);
-  });
-}
-function renderSeq(){
-  const L=$('#seqList');L.innerHTML='';
-  L.hidden=!S.seq.length;if(!S.seq.length)return;
-  S.seq.forEach((s,i)=>{
-    const li=document.createElement('li');if(playing&&S.useSeq&&i===seqI)li.className='cur';
-    li.innerHTML='<span>'+s.m+' mesure'+(s.m>1?'s':'')+' à '+s.bpm+' bpm, '+s.beats+' temps</span>';
-    const x=document.createElement('button');x.textContent='×';x.setAttribute('aria-label','Supprimer l’étape '+(i+1));
-    x.onclick=()=>{S.seq.splice(i,1);renderSeq();save()};li.append(x);L.append(li);
-  });
-}
-function ui(){
-  $('#bpmBig').textContent=S.bpm;$('#bpm').value=S.bpm;$('#tempoName').textContent=tName(S.bpm);
-  $('#nBeats').textContent=S.beats;$('#nSM').textContent=SM;
-  $('#vol').value=S.vol;$('#useSeq').checked=S.useSeq;$('#loop').checked=S.loop;$('#vib').checked=S.vib;
-  document.querySelectorAll('[data-sub]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.sub===S.sub));
-  document.querySelectorAll('[data-snd]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.snd===S.sound));
-  $('#play').textContent=playing?'Arrêter':'Démarrer';$('#play').setAttribute('aria-pressed',playing);$('#orb').setAttribute('aria-pressed',playing);
-  save();
-}
-const setBpm=v=>{S.bpm=clamp(Math.round(v),20,300);ui()};
-const setBeats=n=>{S.beats=clamp(n,1,16);fixPat();renderBeats();ui()};
+const speechAvailable = 'speechSynthesis' in window;
 
-const canSay='speechSynthesis' in window;
-function say(n){
-  if(!canSay)return;
-  const sy=speechSynthesis;sy.cancel();
-  const u=new SpeechSynthesisUtterance(String(n));
-  u.lang='fr-FR';u.volume=S.vol/100;u.rate=clamp(S.bpm/90,1,2.4);
-  const v=sy.getVoices().find(v=>v.lang&&v.lang.toLowerCase().startsWith('fr'));if(v)u.voice=v;
-  sy.speak(u);
+const orb = document.getElementById('orb');
+const bpmDisplay = document.getElementById('bpmDisplay');
+const tempoName = document.getElementById('tempoName');
+const beatsContainer = document.getElementById('beats');
+const statusText = document.getElementById('status');
+const bpmSlider = document.getElementById('bpmSlider');
+const playButton = document.getElementById('playButton');
+const tapButton = document.getElementById('tapButton');
+const beatsCount = document.getElementById('beatsCount');
+const volumeSlider = document.getElementById('volumeSlider');
+const vibrationRow = document.getElementById('vibrationRow');
+const vibrationCheckbox = document.getElementById('vibrationCheckbox');
+const measuresCount = document.getElementById('measuresCount');
+const stepsList = document.getElementById('stepsList');
+const addStepButton = document.getElementById('addStepButton');
+const clearStepsButton = document.getElementById('clearStepsButton');
+const playStepsCheckbox = document.getElementById('playStepsCheckbox');
+const repeatStepsCheckbox = document.getElementById('repeatStepsCheckbox');
+
+
+function loadSettings() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        Object.assign(settings, saved);
+    } catch (error) {
+        console.log('Impossible de lire les réglages sauvegardés');
+    }
 }
 
-function initAudio(){
-  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();
-    noise=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
-  if(ctx.state==='suspended')ctx.resume();
-}
-function play(t,l,sub){
-  if(l===0||S.sound==='voice')return;
-  const v=(S.vol/100)*(sub?.3:[0,.4,.7,1][l]),k=sub?.85:[0,1,1.25,1.6][l];
-  const g=ctx.createGain();g.connect(ctx.destination);
-  const env=(vv,d)=>{g.gain.setValueAtTime(Math.max(vv,.001),t);g.gain.exponentialRampToValueAtTime(.0005,t+d)};
-  const o=(type,f,d,f2)=>{const x=ctx.createOscillator();x.type=type;x.frequency.setValueAtTime(f,t);
-    if(f2)x.frequency.exponentialRampToValueAtTime(f2,t+d);x.connect(g);x.start(t);x.stop(t+d+.03)};
-  const nz=(type,f,d)=>{const s=ctx.createBufferSource(),fl=ctx.createBiquadFilter();s.buffer=noise;fl.type=type;fl.frequency.value=f;
-    s.connect(fl);fl.connect(g);s.start(t,Math.random()*.5);s.stop(t+d+.02)};
-  switch(S.sound){
-    case'wood':env(v,.07);o('triangle',880*k,.07);o('sine',1760*k,.04);break;
-    case'beep':env(v*.8,.09);o('sine',880*k,.09);break;
-    case'click':env(v*.5,.02);o('square',1800*k,.02);break;
-    case'cow':env(v*.35,.28);o('square',560*k,.28);o('square',845*k,.28);break;
-    case'kick':env(v*1.2,.2);o('sine',150*k,.18,45);break;
-    case'hat':env(v,.06);nz('highpass',6000*k,.06);break;
-    case'snare':env(v,.16);nz('bandpass',1800*k,.15);o('triangle',200*k,.1,120);break;
-    case'clap':g.gain.setValueAtTime(v,t);[.012,.024,.036].forEach((d,i)=>{g.gain.setValueAtTime(.05*v,t+d);g.gain.setValueAtTime(v,t+d+.008)});
-      g.gain.exponentialRampToValueAtTime(.0005,t+.14);nz('bandpass',1300*k,.14);break;
-    case'tom':env(v,.25);o('sine',220*k,.22,90);break;
-    case'mar':env(v,.28);o('sine',523*k,.28);o('sine',2092*k,.05);break;
-    case'clav':env(v*.9,.05);o('sine',2500*k,.05);break;
-    case'drop':env(v*.8,.1);o('sine',1400*k,.1,500);break;
-    case'syn':env(v*.3,.14);o('sawtooth',330*k,.14);break;
-    case'tri':env(v*.4,.7);o('sine',3000*k,.7);o('sine',4500*k,.5);break;
-  }
+function saveSettings() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch (error) {
+        console.log('Impossible de sauvegarder les réglages');
+    }
 }
 
-function sched(){
-  while(!done&&nextT<ctx.currentTime+.12){
-    const sub=si>0;
-    play(nextT,sub?1:S.pat[bi],sub);
-    q.push({t:nextT,b:bi,s:si,m:mi,st:seqI,sm:seqM,l:sub?1:S.pat[bi]});
-    advance();
-  }
-}
-function advance(){
-  nextT+=60/S.bpm/S.sub;
-  if(++si>=S.sub){si=0;if(++bi>=S.beats){bi=0;mi++;measureDone()}}
-}
-function applyStep(i){const s=S.seq[i];S.bpm=s.bpm;S.beats=s.beats;S.pat=[...s.pat];renderBeats();ui();renderSeq()}
-function measureDone(){
-  if(S.useSeq&&S.seq.length){
-    if(++seqM>=S.seq[seqI].m){seqM=0;seqI++;
-      if(seqI>=S.seq.length){if(S.loop){seqI=0;applyStep(0)}else return finish()}
-      else applyStep(seqI)}
-  }
-}
-function finish(){done=true;clearInterval(timer);endT=setTimeout(()=>stop(true),Math.max(0,(nextT-ctx.currentTime)*1000))}
-
-function frame(){
-  if(!playing)return;
-  const now=ctx.currentTime+(S.sound==='voice'?.09:0);
-  while(q.length&&q[0].t<=now)flash(q.shift());
-  requestAnimationFrame(frame);
-}
-function flash(e){
-  if(e.s>0)return;
-  if(S.sound==='voice'&&e.l>0)say(e.b+1);
-  document.querySelectorAll('.b').forEach(b=>b.classList.toggle('on',+b.dataset.i===e.b));
-  
-  if(S.vib&&!$('#vibRow').hidden&&navigator.vibrate&&e.l)navigator.vibrate(e.l===3?35:15);
-  let t='Mesure '+(e.m+1);
-  if(S.useSeq&&S.seq.length&&S.seq[e.st])t='Étape '+(e.st+1)+' sur '+S.seq.length+', mesure '+(e.sm+1)+' sur '+S.seq[e.st].m;
-  $('#status').textContent=t;
-  if(e.b===0)renderSeq();
+function clamp(value, min, max) {
+    if (value < min) {
+        return min;
+    }
+    if (value > max) {
+        return max;
+    }
+    return value;
 }
 
-async function start(){
-  initAudio();playing=true;done=false;bi=si=mi=seqI=seqM=0;q=[];
-  if(S.useSeq&&S.seq.length)applyStep(0);
-  nextT=ctx.currentTime+.08;timer=setInterval(sched,25);sched();
-  try{wl=await navigator.wakeLock?.request('screen')}catch(e){}
-  ui();frame();
-}
-function stop(natural){
-  playing=false;clearInterval(timer);clearTimeout(endT);q=[];bi=si=mi=0;
-  if(canSay)speechSynthesis.cancel();
-  try{wl?.release()}catch(e){}
-  document.querySelectorAll('.b').forEach(b=>b.classList.remove('on'));
-  $('#status').textContent=natural===true?'Terminé':'Prêt';renderSeq();ui();
-}
-const toggle=()=>playing?stop():start();
-
-let taps=[];
-function tap(){
-  const n=performance.now();if(taps.length&&n-taps[taps.length-1]>2000)taps=[];
-  taps.push(n);taps=taps.slice(-6);
-  if(taps.length>1)setBpm(60000/((taps[taps.length-1]-taps[0])/(taps.length-1)));
+function getTempoName(bpm) {
+    if (bpm < 60) return 'Largo';
+    if (bpm < 66) return 'Larghetto';
+    if (bpm < 76) return 'Adagio';
+    if (bpm < 108) return 'Andante';
+    if (bpm < 120) return 'Moderato';
+    if (bpm < 156) return 'Allegro';
+    if (bpm < 176) return 'Vivace';
+    if (bpm < 200) return 'Presto';
+    return 'Prestissimo';
 }
 
-document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-act]');
-  if(b){const d=+b.dataset.d;
-    ({bpm:()=>setBpm(S.bpm+d),beats:()=>setBeats(S.beats+d),sm:()=>{SM=clamp(SM+d,1,999);ui()}})[b.dataset.act]();return}
-  const sb=e.target.closest('[data-sub]');if(sb){S.sub=+sb.dataset.sub;ui();return}
-  const sn=e.target.closest('[data-snd]');
-  if(sn){S.sound=sn.dataset.snd;ui();
-    if(S.sound==='voice'){if(canSay)say(1);else $('#status').textContent='Synthèse vocale indisponible sur ce navigateur'}
-    else{initAudio();play(ctx.currentTime+.02,3,false)}}
+
+function showTab(name) {
+    document.querySelectorAll('.tab').forEach(function (tab) {
+        tab.setAttribute('aria-selected', tab.dataset.tab === name);
+    });
+
+    document.querySelectorAll('.panel').forEach(function (panel) {
+        panel.hidden = panel.dataset.tab !== name;
+    });
+
+    document.querySelector('.panels').scrollTop = 0;
+}
+
+function detectDevice() {
+    const userAgent = navigator.userAgent;
+    const hasTouch = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+    const shortSide = Math.min(screen.width, screen.height);
+
+    const isIpad = /iPad|Tablet/i.test(userAgent) || (/Macintosh/.test(userAgent) && navigator.maxTouchPoints > 1);
+    const isAndroidTablet = /Android/i.test(userAgent) && !/Mobile/i.test(userAgent);
+    const isPhoneAgent = /iPhone|iPod|Android.*Mobile|Mobi/i.test(userAgent);
+
+    let device = 'desktop';
+
+    if (isIpad || isAndroidTablet) {
+        device = 'tablet';
+    } else if (isPhoneAgent) {
+        device = 'phone';
+    } else if (hasTouch && shortSide < 600) {
+        device = 'phone';
+    } else if (hasTouch && shortSide >= 600 && /Android|Linux arm/i.test(userAgent)) {
+        device = 'tablet';
+    }
+
+    document.body.dataset.device = device;
+    vibrationRow.hidden = !(device !== 'desktop' && 'vibrate' in navigator);
+}
+
+
+function resizeAccents() {
+    const accents = [];
+
+    for (let i = 0; i < settings.beatsPerMeasure; i++) {
+        if (settings.accents[i] !== undefined) {
+            accents.push(settings.accents[i]);
+        } else if (i === 0) {
+            accents.push(3);
+        } else {
+            accents.push(1);
+        }
+    }
+
+    settings.accents = accents;
+
+    if (currentBeat >= settings.beatsPerMeasure) {
+        currentBeat = 0;
+    }
+}
+
+function renderBeats() {
+    const barHeights = [8, 34, 66, 100];
+    const levelNames = ['muet', 'faible', 'moyen', 'fort'];
+
+    beatsContainer.innerHTML = '';
+
+    settings.accents.forEach(function (level, index) {
+        const button = document.createElement('button');
+        button.className = 'beat';
+        button.dataset.index = index;
+        button.setAttribute('aria-label', 'Temps ' + (index + 1) + ' : ' + levelNames[level]);
+
+        const bar = document.createElement('span');
+        bar.className = 'bar';
+        bar.style.height = barHeights[level] + '%';
+        button.appendChild(bar);
+
+        button.addEventListener('click', function () {
+            if (settings.accents[index] === 0) {
+                settings.accents[index] = 3;
+            } else {
+                settings.accents[index] = settings.accents[index] - 1;
+            }
+            renderBeats();
+            saveSettings();
+        });
+
+        beatsContainer.appendChild(button);
+    });
+}
+
+function renderSteps() {
+    stepsList.innerHTML = '';
+    stepsList.hidden = settings.steps.length === 0;
+
+    settings.steps.forEach(function (step, index) {
+        const item = document.createElement('li');
+
+        if (isPlaying && settings.playSteps && index === currentStep) {
+            item.className = 'current';
+        }
+
+        const label = document.createElement('span');
+        let measureWord = 'mesure';
+        if (step.measures > 1) {
+            measureWord = 'mesures';
+        }
+        label.textContent = step.measures + ' ' + measureWord + ' à ' + step.bpm + ' bpm, ' + step.beats + ' temps';
+        item.appendChild(label);
+
+        const removeButton = document.createElement('button');
+        removeButton.textContent = '×';
+        removeButton.setAttribute('aria-label', 'Supprimer l’étape ' + (index + 1));
+        removeButton.addEventListener('click', function () {
+            settings.steps.splice(index, 1);
+            renderSteps();
+            saveSettings();
+        });
+        item.appendChild(removeButton);
+
+        stepsList.appendChild(item);
+    });
+}
+
+function updateInterface() {
+    bpmDisplay.textContent = settings.bpm;
+    bpmSlider.value = settings.bpm;
+    tempoName.textContent = getTempoName(settings.bpm);
+    beatsCount.textContent = settings.beatsPerMeasure;
+    measuresCount.textContent = measuresPerStep;
+    volumeSlider.value = settings.volume;
+    playStepsCheckbox.checked = settings.playSteps;
+    repeatStepsCheckbox.checked = settings.repeatSteps;
+    vibrationCheckbox.checked = settings.vibrate;
+
+    document.querySelectorAll('[data-subdivision]').forEach(function (chip) {
+        chip.setAttribute('aria-pressed', Number(chip.dataset.subdivision) === settings.subdivision);
+    });
+
+    document.querySelectorAll('[data-sound]').forEach(function (chip) {
+        chip.setAttribute('aria-pressed', chip.dataset.sound === settings.sound);
+    });
+
+    if (isPlaying) {
+        playButton.textContent = 'Arrêter';
+    } else {
+        playButton.textContent = 'Démarrer';
+    }
+
+    playButton.setAttribute('aria-pressed', isPlaying);
+    orb.setAttribute('aria-pressed', isPlaying);
+
+    saveSettings();
+}
+
+function setBpm(value) {
+    settings.bpm = clamp(Math.round(value), 20, 300);
+    updateInterface();
+}
+
+function setBeatsPerMeasure(value) {
+    settings.beatsPerMeasure = clamp(value, 1, 16);
+    resizeAccents();
+    renderBeats();
+    updateInterface();
+}
+
+
+function pickFrenchVoice() {
+    const voices = window.speechSynthesis.getVoices();
+
+    const frenchVoices = voices.filter(function (voice) {
+        return voice.lang && voice.lang.toLowerCase().startsWith('fr');
+    });
+
+    const localVoice = frenchVoices.find(function (voice) {
+        return voice.localService;
+    });
+
+    return localVoice || frenchVoices[0] || null;
+}
+
+function getSpeechRate() {
+    return clamp(settings.bpm / 65, 1, 2.5);
+}
+
+function speak(number) {
+    if (!speechAvailable) {
+        return;
+    }
+
+    const synth = window.speechSynthesis;
+
+    if (synth.speaking || synth.pending) {
+        synth.cancel();
+    }
+
+    const utterance = new SpeechSynthesisUtterance(String(number));
+    utterance.lang = 'fr-FR';
+    utterance.volume = settings.volume / 100;
+    utterance.rate = getSpeechRate();
+
+    const voice = pickFrenchVoice();
+    if (voice) {
+        utterance.voice = voice;
+    }
+
+    const callTime = audioContext ? audioContext.currentTime : 0;
+
+    utterance.onstart = function () {
+        if (!audioContext || !isPlaying) {
+            return;
+        }
+        const measured = audioContext.currentTime - callTime;
+        speechLatency = clamp(speechLatency * 0.6 + measured * 0.4, 0.03, 0.6);
+    };
+
+    synth.speak(utterance);
+}
+
+function initAudio() {
+    if (!audioContext) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioContext = new AudioContextClass();
+
+        noiseBuffer = audioContext.createBuffer(1, audioContext.sampleRate, audioContext.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+            data[i] = Math.random() * 2 - 1;
+        }
+    }
+
+    if (audioContext.state === 'suspended') {
+        audioContext.resume();
+    }
+}
+
+function playSound(time, level, isSubBeat) {
+    if (level === 0 || settings.sound === 'voice') {
+        return;
+    }
+
+    let volume = settings.volume / 100;
+    let pitch;
+
+    if (isSubBeat) {
+        volume = volume * 0.3;
+        pitch = 0.85;
+    } else {
+        volume = volume * [0, 0.4, 0.7, 1][level];
+        pitch = [0, 1, 1.25, 1.6][level];
+    }
+
+    const gain = audioContext.createGain();
+    gain.connect(audioContext.destination);
+
+    function setEnvelope(startVolume, duration) {
+        gain.gain.setValueAtTime(Math.max(startVolume, 0.001), time);
+        gain.gain.exponentialRampToValueAtTime(0.0005, time + duration);
+    }
+
+    function addOscillator(type, frequency, duration, endFrequency) {
+        const oscillator = audioContext.createOscillator();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(frequency, time);
+
+        if (endFrequency) {
+            oscillator.frequency.exponentialRampToValueAtTime(endFrequency, time + duration);
+        }
+
+        oscillator.connect(gain);
+        oscillator.start(time);
+        oscillator.stop(time + duration + 0.03);
+    }
+
+    function addNoise(filterType, frequency, duration) {
+        const source = audioContext.createBufferSource();
+        source.buffer = noiseBuffer;
+
+        const filter = audioContext.createBiquadFilter();
+        filter.type = filterType;
+        filter.frequency.value = frequency;
+
+        source.connect(filter);
+        filter.connect(gain);
+        source.start(time, Math.random() * 0.5);
+        source.stop(time + duration + 0.02);
+    }
+
+    switch (settings.sound) {
+        case 'wood':
+            setEnvelope(volume, 0.07);
+            addOscillator('triangle', 880 * pitch, 0.07);
+            addOscillator('sine', 1760 * pitch, 0.04);
+            break;
+
+        case 'beep':
+            setEnvelope(volume * 0.8, 0.09);
+            addOscillator('sine', 880 * pitch, 0.09);
+            break;
+
+        case 'click':
+            setEnvelope(volume * 0.5, 0.02);
+            addOscillator('square', 1800 * pitch, 0.02);
+            break;
+
+        case 'cowbell':
+            setEnvelope(volume * 0.35, 0.28);
+            addOscillator('square', 560 * pitch, 0.28);
+            addOscillator('square', 845 * pitch, 0.28);
+            break;
+
+        case 'kick':
+            setEnvelope(volume * 1.2, 0.2);
+            addOscillator('sine', 150 * pitch, 0.18, 45);
+            break;
+
+        case 'hihat':
+            setEnvelope(volume, 0.06);
+            addNoise('highpass', 6000 * pitch, 0.06);
+            break;
+
+        case 'snare':
+            setEnvelope(volume, 0.16);
+            addNoise('bandpass', 1800 * pitch, 0.15);
+            addOscillator('triangle', 200 * pitch, 0.1, 120);
+            break;
+
+        case 'clap':
+            gain.gain.setValueAtTime(volume, time);
+            const burstTimes = [0.012, 0.024, 0.036];
+            for (let i = 0; i < burstTimes.length; i++) {
+                gain.gain.setValueAtTime(0.05 * volume, time + burstTimes[i]);
+                gain.gain.setValueAtTime(volume, time + burstTimes[i] + 0.008);
+            }
+            gain.gain.exponentialRampToValueAtTime(0.0005, time + 0.14);
+            addNoise('bandpass', 1300 * pitch, 0.14);
+            break;
+
+        case 'tom':
+            setEnvelope(volume, 0.25);
+            addOscillator('sine', 220 * pitch, 0.22, 90);
+            break;
+
+        case 'marimba':
+            setEnvelope(volume, 0.28);
+            addOscillator('sine', 523 * pitch, 0.28);
+            addOscillator('sine', 2092 * pitch, 0.05);
+            break;
+
+        case 'claves':
+            setEnvelope(volume * 0.9, 0.05);
+            addOscillator('sine', 2500 * pitch, 0.05);
+            break;
+
+        case 'drop':
+            setEnvelope(volume * 0.8, 0.1);
+            addOscillator('sine', 1400 * pitch, 0.1, 500);
+            break;
+
+        case 'synth':
+            setEnvelope(volume * 0.3, 0.14);
+            addOscillator('sawtooth', 330 * pitch, 0.14);
+            break;
+
+        case 'triangle':
+            setEnvelope(volume * 0.4, 0.7);
+            addOscillator('sine', 3000 * pitch, 0.7);
+            addOscillator('sine', 4500 * pitch, 0.5);
+            break;
+    }
+}
+
+
+function scheduleNotes() {
+    while (!isFinished && nextNoteTime < audioContext.currentTime + 0.12) {
+        const isSubBeat = currentSubBeat > 0;
+        let level = 1;
+
+        if (!isSubBeat) {
+            level = settings.accents[currentBeat];
+        }
+
+        playSound(nextNoteTime, level, isSubBeat);
+
+        eventQueue.push({
+            time: nextNoteTime,
+            beat: currentBeat,
+            subBeat: currentSubBeat,
+            measure: currentMeasure,
+            step: currentStep,
+            stepMeasure: currentStepMeasure,
+            level: level
+        });
+
+        if (!isSubBeat && settings.sound === 'voice' && level > 0) {
+            voiceQueue.push({
+                time: nextNoteTime,
+                number: currentBeat + 1
+            });
+        }
+
+        advanceNote();
+    }
+}
+
+function advanceNote() {
+    nextNoteTime += 60 / settings.bpm / settings.subdivision;
+    currentSubBeat++;
+
+    if (currentSubBeat < settings.subdivision) {
+        return;
+    }
+
+    currentSubBeat = 0;
+    currentBeat++;
+
+    if (currentBeat < settings.beatsPerMeasure) {
+        return;
+    }
+
+    currentBeat = 0;
+    currentMeasure++;
+    onMeasureEnd();
+}
+
+function onMeasureEnd() {
+    if (!settings.playSteps || settings.steps.length === 0) {
+        return;
+    }
+
+    currentStepMeasure++;
+
+    if (currentStepMeasure < settings.steps[currentStep].measures) {
+        return;
+    }
+
+    currentStepMeasure = 0;
+    currentStep++;
+
+    if (currentStep < settings.steps.length) {
+        applyStep(currentStep);
+    } else if (settings.repeatSteps) {
+        currentStep = 0;
+        applyStep(0);
+    } else {
+        finishPlayback();
+    }
+}
+
+function applyStep(index) {
+    const step = settings.steps[index];
+
+    settings.bpm = step.bpm;
+    settings.beatsPerMeasure = step.beats;
+    settings.accents = step.accents.slice();
+
+    renderBeats();
+    updateInterface();
+    renderSteps();
+}
+
+function finishPlayback() {
+    isFinished = true;
+    clearInterval(schedulerTimer);
+
+    const delay = Math.max(0, (nextNoteTime - audioContext.currentTime) * 1000);
+    endTimer = setTimeout(function () {
+        stopPlayback(true);
+    }, delay);
+}
+
+
+function animationLoop() {
+    if (!isPlaying) {
+        return;
+    }
+
+    const now = audioContext.currentTime;
+
+    while (eventQueue.length > 0 && eventQueue[0].time <= now) {
+        showEvent(eventQueue.shift());
+    }
+
+    while (voiceQueue.length > 0 && voiceQueue[0].time - speechLatency <= now) {
+        const word = voiceQueue.shift();
+        if (word.time + 0.3 > now) {
+            speak(word.number);
+        }
+    }
+
+    requestAnimationFrame(animationLoop);
+}
+
+function showEvent(event) {
+    if (event.subBeat > 0) {
+        return;
+    }
+
+    document.querySelectorAll('.beat').forEach(function (button) {
+        button.classList.toggle('on', Number(button.dataset.index) === event.beat);
+    });
+
+    if (settings.vibrate && !vibrationRow.hidden && navigator.vibrate && event.level > 0) {
+        if (event.level === 3) {
+            navigator.vibrate(35);
+        } else {
+            navigator.vibrate(15);
+        }
+    }
+
+    let message = 'Mesure ' + (event.measure + 1);
+
+    if (settings.playSteps && settings.steps.length > 0 && settings.steps[event.step]) {
+        message = 'Étape ' + (event.step + 1) + ' sur ' + settings.steps.length +
+            ', mesure ' + (event.stepMeasure + 1) + ' sur ' + settings.steps[event.step].measures;
+    }
+
+    statusText.textContent = message;
+
+    if (event.beat === 0) {
+        renderSteps();
+    }
+}
+
+
+async function requestWakeLock() {
+    try {
+        if (navigator.wakeLock) {
+            wakeLock = await navigator.wakeLock.request('screen');
+        }
+    } catch (error) {
+        console.log('Écran de veille : verrouillage impossible');
+    }
+}
+
+function startPlayback() {
+    initAudio();
+
+    if (settings.sound === 'voice' && speechAvailable) {
+        const primer = new SpeechSynthesisUtterance(' ');
+        primer.volume = 0;
+        window.speechSynthesis.speak(primer);
+    }
+
+    isPlaying = true;
+    isFinished = false;
+    currentBeat = 0;
+    currentSubBeat = 0;
+    currentMeasure = 0;
+    currentStep = 0;
+    currentStepMeasure = 0;
+    eventQueue = [];
+    voiceQueue = [];
+
+    if (settings.playSteps && settings.steps.length > 0) {
+        applyStep(0);
+    }
+
+    nextNoteTime = audioContext.currentTime + 0.08;
+    schedulerTimer = setInterval(scheduleNotes, 25);
+    scheduleNotes();
+
+    updateInterface();
+    animationLoop();
+    requestWakeLock();
+}
+
+function stopPlayback(finishedNaturally) {
+    isPlaying = false;
+    clearInterval(schedulerTimer);
+    clearTimeout(endTimer);
+    eventQueue = [];
+    voiceQueue = [];
+    currentBeat = 0;
+    currentSubBeat = 0;
+    currentMeasure = 0;
+
+    if (speechAvailable) {
+        window.speechSynthesis.cancel();
+    }
+
+    if (wakeLock) {
+        wakeLock.release();
+        wakeLock = null;
+    }
+
+    document.querySelectorAll('.beat').forEach(function (button) {
+        button.classList.remove('on');
+    });
+
+    if (finishedNaturally === true) {
+        statusText.textContent = 'Terminé';
+    } else {
+        statusText.textContent = 'Prêt';
+    }
+
+    renderSteps();
+    updateInterface();
+}
+
+function togglePlayback() {
+    if (isPlaying) {
+        stopPlayback();
+    } else {
+        startPlayback();
+    }
+}
+
+function tapTempo() {
+    const now = performance.now();
+
+    if (tapTimes.length > 0 && now - tapTimes[tapTimes.length - 1] > 2000) {
+        tapTimes = [];
+    }
+
+    tapTimes.push(now);
+    tapTimes = tapTimes.slice(-6);
+
+    if (tapTimes.length > 1) {
+        const totalTime = tapTimes[tapTimes.length - 1] - tapTimes[0];
+        const averageInterval = totalTime / (tapTimes.length - 1);
+        setBpm(60000 / averageInterval);
+    }
+}
+
+
+document.querySelectorAll('.tab').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+        showTab(tab.dataset.tab);
+    });
 });
-$('#orb').onclick=toggle;$('#play').onclick=toggle;$('#tap').onclick=tap;
-$('#bpm').oninput=e=>setBpm(+e.target.value);
-$('#vol').oninput=e=>{S.vol=+e.target.value;save()};
-$('#useSeq').onchange=e=>{S.useSeq=e.target.checked;save()};
-$('#loop').onchange=e=>{S.loop=e.target.checked;save()};
-$('#vib').onchange=e=>{S.vib=e.target.checked;save()};
-$('#addStep').onclick=()=>{S.seq.push({m:SM,bpm:S.bpm,beats:S.beats,pat:[...S.pat]});S.useSeq=true;renderSeq();ui()};
-$('#clrSeq').onclick=()=>{S.seq=[];S.useSeq=false;renderSeq();ui()};
-addEventListener('keydown',e=>{
-  if(document.body.dataset.device!=='desktop')return;
-  if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
-  else if(e.key==='ArrowUp'&&e.target.type!=='range'){e.preventDefault();setBpm(S.bpm+(e.shiftKey?5:1))}
-  else if(e.key==='ArrowDown'&&e.target.type!=='range'){e.preventDefault();setBpm(S.bpm-(e.shiftKey?5:1))}
-  else if(e.key==='t'||e.key==='T')tap();
-});
-addEventListener('resize',detect);addEventListener('orientationchange',detect);
-document.addEventListener('visibilitychange',async()=>{if(playing&&document.visibilityState==='visible'){try{wl=await navigator.wakeLock?.request('screen')}catch(e){}}});
-if(canSay)speechSynthesis.getVoices();
 
-S.bpm=clamp(S.bpm,20,300);S.beats=clamp(S.beats,1,16);fixPat();
-detect();setTab('tempo');renderBeats();renderSeq();ui();
+document.querySelectorAll('[data-action]').forEach(function (button) {
+    button.addEventListener('click', function () {
+        const delta = Number(button.dataset.delta);
+        const action = button.dataset.action;
+
+        if (action === 'bpm') {
+            setBpm(settings.bpm + delta);
+        } else if (action === 'beats') {
+            setBeatsPerMeasure(settings.beatsPerMeasure + delta);
+        } else if (action === 'measures') {
+            measuresPerStep = clamp(measuresPerStep + delta, 1, 999);
+            updateInterface();
+        }
+    });
+});
+
+document.querySelectorAll('[data-subdivision]').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+        settings.subdivision = Number(chip.dataset.subdivision);
+        updateInterface();
+    });
+});
+
+document.querySelectorAll('[data-sound]').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+        settings.sound = chip.dataset.sound;
+        updateInterface();
+
+        if (settings.sound === 'voice') {
+            if (speechAvailable) {
+                speak(1);
+            } else {
+                statusText.textContent = 'Synthèse vocale indisponible sur ce navigateur';
+            }
+        } else {
+            initAudio();
+            playSound(audioContext.currentTime + 0.02, 3, false);
+        }
+    });
+});
+
+orb.addEventListener('click', togglePlayback);
+playButton.addEventListener('click', togglePlayback);
+tapButton.addEventListener('click', tapTempo);
+
+bpmSlider.addEventListener('input', function () {
+    setBpm(Number(bpmSlider.value));
+});
+
+volumeSlider.addEventListener('input', function () {
+    settings.volume = Number(volumeSlider.value);
+    saveSettings();
+});
+
+playStepsCheckbox.addEventListener('change', function () {
+    settings.playSteps = playStepsCheckbox.checked;
+    saveSettings();
+});
+
+repeatStepsCheckbox.addEventListener('change', function () {
+    settings.repeatSteps = repeatStepsCheckbox.checked;
+    saveSettings();
+});
+
+vibrationCheckbox.addEventListener('change', function () {
+    settings.vibrate = vibrationCheckbox.checked;
+    saveSettings();
+});
+
+addStepButton.addEventListener('click', function () {
+    settings.steps.push({
+        measures: measuresPerStep,
+        bpm: settings.bpm,
+        beats: settings.beatsPerMeasure,
+        accents: settings.accents.slice()
+    });
+    settings.playSteps = true;
+    renderSteps();
+    updateInterface();
+});
+
+clearStepsButton.addEventListener('click', function () {
+    settings.steps = [];
+    settings.playSteps = false;
+    renderSteps();
+    updateInterface();
+});
+
+document.addEventListener('keydown', function (event) {
+    if (document.body.dataset.device !== 'desktop') {
+        return;
+    }
+
+    const onButton = event.target.tagName === 'BUTTON';
+    const onSlider = event.target.type === 'range';
+    const step = event.shiftKey ? 5 : 1;
+
+    if (event.code === 'Space' && !onButton) {
+        event.preventDefault();
+        togglePlayback();
+    } else if (event.key === 'ArrowUp' && !onSlider) {
+        event.preventDefault();
+        setBpm(settings.bpm + step);
+    } else if (event.key === 'ArrowDown' && !onSlider) {
+        event.preventDefault();
+        setBpm(settings.bpm - step);
+    } else if (event.key === 't' || event.key === 'T') {
+        tapTempo();
+    }
+});
+
+document.addEventListener('visibilitychange', function () {
+    if (isPlaying && document.visibilityState === 'visible') {
+        requestWakeLock();
+    }
+});
+
+window.addEventListener('resize', detectDevice);
+window.addEventListener('orientationchange', detectDevice);
+
+
+loadSettings();
+settings.bpm = clamp(settings.bpm, 20, 300);
+settings.beatsPerMeasure = clamp(settings.beatsPerMeasure, 1, 16);
+resizeAccents();
+
+if (speechAvailable) {
+    window.speechSynthesis.getVoices();
+}
+
+detectDevice();
+showTab('tempo');
+renderBeats();
+renderSteps();
+updateInterface();
