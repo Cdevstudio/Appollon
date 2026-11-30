@@ -398,12 +398,6 @@ function playSound(time, level, isSubBeat) {
             addOscillator('square', 1800 * pitch, 0.02);
             break;
 
-        case 'cowbell':
-            setEnvelope(volume * 0.35, 0.28);
-            addOscillator('square', 560 * pitch, 0.28);
-            addOscillator('square', 845 * pitch, 0.28);
-            break;
-
         case 'kick':
             setEnvelope(volume * 1.2, 0.2);
             addOscillator('sine', 150 * pitch, 0.18, 45);
@@ -412,12 +406,6 @@ function playSound(time, level, isSubBeat) {
         case 'hihat':
             setEnvelope(volume, 0.06);
             addNoise('highpass', 6000 * pitch, 0.06);
-            break;
-
-        case 'snare':
-            setEnvelope(volume, 0.16);
-            addNoise('bandpass', 1800 * pitch, 0.15);
-            addOscillator('triangle', 200 * pitch, 0.1, 120);
             break;
 
         case 'clap':
@@ -434,33 +422,6 @@ function playSound(time, level, isSubBeat) {
         case 'tom':
             setEnvelope(volume, 0.25);
             addOscillator('sine', 220 * pitch, 0.22, 90);
-            break;
-
-        case 'marimba':
-            setEnvelope(volume, 0.28);
-            addOscillator('sine', 523 * pitch, 0.28);
-            addOscillator('sine', 2092 * pitch, 0.05);
-            break;
-
-        case 'claves':
-            setEnvelope(volume * 0.9, 0.05);
-            addOscillator('sine', 2500 * pitch, 0.05);
-            break;
-
-        case 'drop':
-            setEnvelope(volume * 0.8, 0.1);
-            addOscillator('sine', 1400 * pitch, 0.1, 500);
-            break;
-
-        case 'synth':
-            setEnvelope(volume * 0.3, 0.14);
-            addOscillator('sawtooth', 330 * pitch, 0.14);
-            break;
-
-        case 'triangle':
-            setEnvelope(volume * 0.4, 0.7);
-            addOscillator('sine', 3000 * pitch, 0.7);
-            addOscillator('sine', 4500 * pitch, 0.5);
             break;
     }
 }
