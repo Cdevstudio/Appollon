@@ -4,7 +4,7 @@ const settings = {
     bpm: 100,
     beatsPerMeasure: 4,
     subdivision: 1,
-    sound: 'wood',
+    sound: 'beep',
     volume: 80,
     accents: [3, 1, 1, 1],
     steps: [],
